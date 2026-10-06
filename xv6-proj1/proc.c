@@ -126,6 +126,7 @@ userinit(void)
   p = allocproc();
   
   initproc = p;
+  p->priority = 5;
   if((p->pgdir = setupkvm()) == 0)
     panic("userinit: out of memory?");
   inituvm(p->pgdir, _binary_initcode_start, (int)_binary_initcode_size);
@@ -198,6 +199,7 @@ fork(void)
   }
   np->sz = curproc->sz;
   np->parent = curproc;
+  np->priority = curproc->priority;
   *np->tf = *curproc->tf;
 
   // Clear %eax so that fork returns 0 in the child.
@@ -545,6 +547,13 @@ setnice(int pid, int nice)
     /* ******************** */
     /* * WRITE YOUR CODE    */
     /* ******************** */
+    for(p = ptable.proc; p < &ptable.proc[NPROC];p++){
+	    if(p->state!= UNUSED && p->pid == pid){
+		    p->priority = nice;
+		    release(&ptable.lock);
+		    return 0;
+	    }
+    }
 
     release(&ptable.lock);
     return -1;
@@ -559,6 +568,13 @@ getnice(int pid)
     /* ******************** */
     /* * WRITE YOUR CODE    */
     /* ******************** */
+    for(p = ptable.proc; p < &ptable.proc[NPROC];p++){
+	    if(p->state != UNUSED && p->pid == pid){
+		    int nice = p->priority;
+		    release(&ptable.lock);
+		    return nice;
+	    }
+    }
 
     release(&ptable.lock);
     return -1;
@@ -574,6 +590,22 @@ ps(void)
     /* ******************** */
     /* * WRITE YOUR CODE    */
     /* ******************** */
+    char *states[] = {
+	    "UNUSED","EMBRYO","SLEEPING",
+	    "RUNNABLE","RUNNING","ZOMBIE"
+    };
+    for(p = ptable.proc;p < &ptable.proc[NPROC];p++){
+	    if(p->state == UNUSED)
+		    continue;
+
+	    int ppid = -1;
+	    if(p->parent != 0)
+		    ppid = p->parent->pid;
+
+	    cprintf("%s\t%d\t%d\t%d\t%d\t%s\n",
+		    p->name,p->pid,ppid,p->sz,
+		    p->priority,states[p->state]);
+    }
 
     release(&ptable.lock);
     return;
