@@ -11,6 +11,7 @@ struct {
   struct spinlock lock;
   struct proc proc[NPROC];
 } ptable;
+static struct proc *ready_head = 0;
 
 static struct proc *initproc;
 
@@ -19,6 +20,49 @@ extern void forkret(void);
 extern void trapret(void);
 
 static void wakeup1(void *chan);
+static void
+ready_insert(struct proc *p)
+{
+  struct proc **link = &ready_head;
+
+  while(*link != 0){
+    if(p->priority < (*link)->priority ||
+       (p->priority == (*link)->priority && p->pid > (*link)->pid))
+      break;
+    link = &(*link)->rq_next;
+  }
+  p->rq_next = *link;
+  *link = p;
+}
+
+static struct proc *
+ready_pop(void)
+{
+  struct proc *p = ready_head;
+
+  if(p != 0){
+    ready_head = p->rq_next;
+    p->rq_next = 0;
+  }
+  return p;
+}
+
+
+static void
+ready_remove(struct proc *p)
+{
+  struct proc **link = &ready_head;
+
+  while(*link != 0){
+    if(*link == p){
+      *link = p->rq_next;
+      p->rq_next = 0;
+      return;
+    }
+    link = &(*link)->rq_next;
+  }
+}
+
 
 void
 pinit(void)
@@ -151,6 +195,7 @@ userinit(void)
   acquire(&ptable.lock);
 
   p->state = RUNNABLE;
+  ready_insert(p);
 
   release(&ptable.lock);
 }
@@ -221,6 +266,7 @@ fork(void)
   acquire(&ptable.lock);
 
   np->state = RUNNABLE;
+  ready_insert(np);
 
   release(&ptable.lock);
 
@@ -338,9 +384,9 @@ scheduler(void)
 
     // Loop over process table looking for process to run.
     acquire(&ptable.lock);
-    for(p = ptable.proc; p < &ptable.proc[NPROC]; p++){
-      if(p->state != RUNNABLE)
-        continue;
+    p = ready_pop();
+       	if(p != 0){
+
 
       // Switch to chosen process.  It is the process's job
       // to release ptable.lock and then reacquire it
@@ -393,6 +439,7 @@ yield(void)
 {
   acquire(&ptable.lock);  //DOC: yieldlock
   myproc()->state = RUNNABLE;
+  ready_insert(myproc());
   sched();
   release(&ptable.lock);
 }
@@ -466,8 +513,10 @@ wakeup1(void *chan)
   struct proc *p;
 
   for(p = ptable.proc; p < &ptable.proc[NPROC]; p++)
-    if(p->state == SLEEPING && p->chan == chan)
+    if(p->state == SLEEPING && p->chan == chan){
       p->state = RUNNABLE;
+      ready_insert(p);
+    }
 }
 
 // Wake up all processes sleeping on chan.
@@ -492,8 +541,10 @@ kill(int pid)
     if(p->pid == pid){
       p->killed = 1;
       // Wake process from sleep if necessary.
-      if(p->state == SLEEPING)
+      if(p->state == SLEEPING){
         p->state = RUNNABLE;
+	ready_insert(p);
+      }
       release(&ptable.lock);
       return 0;
     }
@@ -549,7 +600,12 @@ setnice(int pid, int nice)
   acquire(&ptable.lock);
   for( p = ptable.proc; p < &ptable.proc[NPROC]; p++){
     if(p->pid==pid){
-      p->priority = nice;
+	    if(p->state == RUNNABLE)
+	      ready_remove(p);
+	    p->priority = nice;
+	    if(p->state == RUNNABLE)
+              ready_insert(p);
+
       release(&ptable.lock);
       return 0;
     }
