@@ -132,6 +132,7 @@ allocproc(void)
 found:
   p->state = EMBRYO;
   p->pid = nextpid++;
+  p->rq_next = 0;
 
   release(&ptable.lock);
 

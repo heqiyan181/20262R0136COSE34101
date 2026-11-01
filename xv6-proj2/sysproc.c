@@ -10,7 +10,13 @@
 int
 sys_fork(void)
 {
-  return fork();
+	int pid;
+
+	pid = fork();
+	if(pid >= 0)
+		yield();
+	return pid;
+
 }
 
 int
@@ -93,8 +99,12 @@ sys_uptime(void)
 int
 sys_setnice(void)
 {
-  int pid, nice;
+  int pid, nice, result;
   if(argint(0, &pid) < 0 || argint(1, &nice) < 0)
     return -1;
-  return setnice(pid,nice);
+  result = setnice(pid,nice);
+  if(result == 0)
+    yield();
+  return result;
+
 }
