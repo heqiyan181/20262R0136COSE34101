@@ -438,9 +438,17 @@ void
 yield(void)
 {
   acquire(&ptable.lock);  //DOC: yieldlock
-  myproc()->state = RUNNABLE;
-  ready_insert(myproc());
-  sched();
+  struct proc *p = myproc();
+ 
+  if(ready_head != 0 &&
+     (ready_head->priority < p->priority ||
+      (ready_head->priority == p->priority &&
+       ready_head->pid > p->pid))){
+    p->state = RUNNABLE;
+    ready_insert(p);
+    sched();
+  }
+
   release(&ptable.lock);
 }
 
