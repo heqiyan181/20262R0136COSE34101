@@ -309,6 +309,8 @@ clearpteu(pde_t *pgdir, char *uva)
   *pte &= ~PTE_U;
 }
 
+#define PTE_COW 0x200
+
 // Given a parent process's page table, create a copy
 // of it for a child.
 
@@ -329,7 +331,10 @@ copyuvm(pde_t *pgdir, uint sz)
       panic("copyuvm: page not present");
 
     pa = PTE_ADDR(*pte);
-    flags = PTE_FLAGS(*pte) & ~PTE_W;
+     flags = PTE_FLAGS(*pte);
+      if(flags & PTE_W)
+        flags = (flags & ~PTE_W) | PTE_COW;
+
     if(mappages(d, (void*)i, PGSIZE, pa, flags) < 0)
       goto bad;
     inc_refcount(pa);
@@ -337,7 +342,9 @@ copyuvm(pde_t *pgdir, uint sz)
 
   for(i = 0; i < sz; i += PGSIZE){
     pte = walkpgdir(pgdir, (void*)i, 0);
-    *pte &= ~PTE_W;
+    if(*pte & PTE_W)
+       *pte = (*pte & ~PTE_W) | PTE_COW;
+
   }
   lcr3(V2P(pgdir));
   return d;
@@ -390,16 +397,51 @@ copyout(pde_t *pgdir, uint va, void *p, uint len)
 }
 
 void
-page_fault(void)
+page_fault(uint err)
 {
+  struct proc *p = myproc();
   uint va = rcr2();
-  if(va < 0) {
-    panic("Invalid access");
+  uint pa, flags, count;
+  pte_t *pte;
+  char *mem;
+
+  // A CoW fault is a write to a present, protected page.
+  if(p == 0 || va >= p->sz || (err & 0x3) != 0x3)
+    goto bad;
+
+  va = PGROUNDDOWN(va);
+  pte = walkpgdir(p->pgdir, (void*)va, 0);
+  if(pte == 0 ||
+     (*pte & (PTE_P | PTE_U | PTE_COW)) != (PTE_P | PTE_U | PTE_COW) ||
+     (*pte & PTE_W))
+    goto bad;
+
+  pa = PTE_ADDR(*pte);
+  flags = (PTE_FLAGS(*pte) | PTE_W) & ~PTE_COW;
+  count = get_refcount(pa);
+
+  if(count == 1){
+    *pte = pa | flags;
+    lcr3(V2P(p->pgdir));
     return;
   }
-  
+  if(count == 0)
+    goto bad;
+
+  if((mem = kalloc()) == 0)
+    goto bad;
+  memmove(mem, P2V(pa), PGSIZE);
+  *pte = V2P(mem) | flags;
+  lcr3(V2P(p->pgdir));
+  dec_refcount(pa);
   return;
+
+bad:
+  if(p == 0 || !(err & 0x4))
+    panic("page_fault");
+  p->killed = 1;
 }
+
 
 //PAGEBREAK!
 // Blank page.
