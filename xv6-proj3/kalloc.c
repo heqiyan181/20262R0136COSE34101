@@ -38,6 +38,8 @@ kinit1(void *vstart, void *vend)
 {
   initlock(&kmem.lock, "kmem");
   kmem.use_lock = 0;
+  memset(&pmem.refcount, 0, sizeof(uint) * (PHYSTOP >> PGSHIFT));
+  pmem.num_free_pages = 0;
   freerange(vstart, vend);
 }
 
@@ -46,8 +48,6 @@ kinit2(void *vstart, void *vend)
 {
   freerange(vstart, vend);
   kmem.use_lock = 1;
-  memset(&pmem.refcount, 0, sizeof(uint) * (PHYSTOP >> PGSHIFT));
-  pmem.num_free_pages = 0;
 }
 
 void
@@ -97,14 +97,61 @@ kalloc(void)
   if(kmem.use_lock)
     acquire(&kmem.lock);
   r = kmem.freelist;
-  if(r)
-    kmem.freelist = r->next;
-
-  pmem.num_free_pages--;
+    if(r) {
+      kmem.freelist = r->next;
+      pmem.refcount[V2P(r) >> PGSHIFT] = 1;
+      pmem.num_free_pages--;
+    }
 
   if(kmem.use_lock)
     release(&kmem.lock);
   return (char*)r;
+}
+
+uint
+get_refcount(uint pa)
+{
+  uint count;
+
+  if(kmem.use_lock)
+    acquire(&kmem.lock);
+  count = pmem.refcount[pa >> PGSHIFT];
+  if(kmem.use_lock)
+    release(&kmem.lock);
+
+  return count;
+}
+
+
+void
+inc_refcount(uint pa)
+{
+  if(kmem.use_lock)
+    acquire(&kmem.lock);
+  pmem.refcount[pa >> PGSHIFT]++;
+  if(kmem.use_lock)
+    release(&kmem.lock);
+}
+
+
+void
+dec_refcount(uint pa)
+{
+  uint count;
+
+  if(kmem.use_lock)
+    acquire(&kmem.lock);
+
+  if(pmem.refcount[pa >> PGSHIFT] == 0)
+    panic("dec_refcount");
+
+  count = --pmem.refcount[pa >> PGSHIFT];
+
+  if(kmem.use_lock)
+    release(&kmem.lock);
+
+  if(count == 0)
+    kfree(P2V(pa));
 }
 
 int
@@ -113,20 +160,3 @@ freemem(void)
   return pmem.num_free_pages;
 }
 
-uint
-get_refcount(uint pa)
-{
-  return 0;
-}
-
-void
-inc_refcount(uint pa)
-{
-  return;
-}
-
-void  
-dec_refcount(uint pa)
-{
-  return;
-}
