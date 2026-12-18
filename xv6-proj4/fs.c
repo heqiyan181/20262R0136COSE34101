@@ -402,6 +402,15 @@ bmap(struct inode *ip, uint bn)
       ip->addrs[NDIRECT] = addr = balloc(ip->dev);
     return indirect_block(addr, bn, ip->dev);
   }
+  bn -= NINDIRECT;
+
+  if(bn < NDOUBLEINDIRECT){
+    if((addr = ip->addrs[NDIRECT+1]) == 0)
+      ip->addrs[NDIRECT+1] = addr = balloc(ip->dev);
+
+    addr = indirect_block(addr, bn / NINDIRECT, ip->dev);
+    return indirect_block(addr, bn % NINDIRECT, ip->dev);
+  }
 
   panic("bmap: out of range");
 }
