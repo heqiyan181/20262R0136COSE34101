@@ -370,10 +370,25 @@ iunlockput(struct inode *ip)
 // Return the disk block address of the nth block in inode ip.
 // If there is no such block, bmap allocates one.
 static uint
-bmap(struct inode *ip, uint bn)
+indirect_block(uint block, uint index, int dev)
 {
   uint addr, *a;
   struct buf *bp;
+
+  bp = bread(dev, block);
+  a = (uint*)bp->data;
+  if((addr = a[index]) == 0){
+    a[index] = addr = balloc(dev);
+    log_write(bp);
+  }
+  brelse(bp);
+  return addr;
+}
+
+static uint
+bmap(struct inode *ip, uint bn)
+{
+  uint addr;
 
   if(bn < NDIRECT){
     if((addr = ip->addrs[bn]) == 0)
@@ -383,17 +398,9 @@ bmap(struct inode *ip, uint bn)
   bn -= NDIRECT;
 
   if(bn < NINDIRECT){
-    // Load indirect block, allocating if necessary.
     if((addr = ip->addrs[NDIRECT]) == 0)
       ip->addrs[NDIRECT] = addr = balloc(ip->dev);
-    bp = bread(ip->dev, addr);
-    a = (uint*)bp->data;
-    if((addr = a[bn]) == 0){
-      a[bn] = addr = balloc(ip->dev);
-      log_write(bp);
-    }
-    brelse(bp);
-    return addr;
+    return indirect_block(addr, bn, ip->dev);
   }
 
   panic("bmap: out of range");
